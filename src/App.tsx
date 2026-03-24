@@ -16,6 +16,14 @@ type Question = {
   correct: string;
 };
 
+type AnswerRecord = {
+  questionId: number;
+  question: string;
+  selected: string;
+  correct: string;
+  isCorrect: boolean;
+};
+
 const QUESTIONS: Question[] = [
   { id: 1, text: "Enis'in en sevdiği yemek aşağıdakilerden hangisidir?", options: ["Beyti Sarma", "Hünkar Beğendi", "Kuzu Şiş", "Cağ Kebabı", "Kayseri Mantısı"], correct: "Hünkar Beğendi" },
   { id: 2, text: "Enis'in en çok gitmek istediği ülke aşağıdakilerden hangisidir?", options: ["Polonya", "Fransa", "İtalya", "Yunanistan", "İspanya"], correct: "İtalya" },
@@ -23,7 +31,7 @@ const QUESTIONS: Question[] = [
   { id: 4, text: "Enis çocukluğunda en çok hangi oyunu oynadı?", options: ["Sanalika", "Wolfteam", "Metin 2", "Knight Online", "CS:GO"], correct: "Metin 2" },
   { id: 5, text: "Enis'in şarkılarında kendini en çok bulduğu sanatçı kimdir?", options: ["Sibel Can", "Kalben", "Billie Eilish", "Feridun Düzağaç", "Lola Young"], correct: "Kalben" },
   { id: 6, text: "Enis'in hayatta vazgeçmeyeceği kadın kimdir?", options: ["Nesrin Cavadzade", "Hürrem Sultan", "Sibel Can", "Kösem Sultan", "Cansu Dere"], correct: "Sibel Can" },
-  { id: 7, text: "Enis'in en sevdiği rengi barındıran şey aşağıdakilerden hangisidir?", options: ["Limon", "Civciv", "Hardal", "Altın", "Kehribar"], correct: "Civciv" },
+  { id: 7, text: "Enis'in en sevdiği sarı tonunu barındıran şey aşağıdakilerden hangisidir?", options: ["Limon", "Civciv", "Hardal", "Altın", "Kehribar"], correct: "Civciv" },
   { id: 8, text: "Enis ilkokulu nerede okudu?", options: ["Alaşehir", "Salihli", "Menderes", "Karabağlar", "Bayraklı"], correct: "Karabağlar" },
   { id: 10, text: "Enis aşağıdaki sporlardan hangisini daha önce yapmıştır?", options: ["Trekking", "Bungee Jumping", "Kayak", "Paten", "Sörf"], correct: "Bungee Jumping" },
   { id: 11, text: "Enis hangi içeceğe olan bağımlılığını en son geride bıraktı?", options: ["Kola", "Ayran", "Schweppes", "Exotic", "Meyveli Soda"], correct: "Exotic" },
@@ -45,6 +53,13 @@ export default function App() {
   const [isSuccess, setIsSuccess] = useState<boolean>(false);
   const [isCompleted, setIsCompleted] = useState<boolean>(false);
   const [timer, setTimer] = useState<number>(15);
+
+  const [answers, setAnswers] = useState<AnswerRecord[]>([]);
+  const [securityStartTime, setSecurityStartTime] = useState<number | null>(null);
+  const [securityElapsed, setSecurityElapsed] = useState<number | null>(null);
+  const [quizStartTime, setQuizStartTime] = useState<number | null>(null);
+  const [quizElapsed, setQuizElapsed] = useState<number | null>(null);
+
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -66,7 +81,7 @@ export default function App() {
         setTimer((prev) => prev - 1);
       }, 1000);
     } else if (timer === 0 && step === "security" && !isSuccess) {
-      handleBan("Süre doldu.");
+      void handleSecurityFail("Süre doldu.");
     }
 
     return () => {
@@ -78,6 +93,70 @@ export default function App() {
 
   const isValidEmail = (email: string): boolean => /\S+@\S+\.\S+/.test(email);
 
+  const getElapsedSeconds = (startTime: number | null): number | null => {
+    if (startTime === null) return null;
+    return Number(((Date.now() - startTime) / 1000).toFixed(1));
+  };
+
+  const buildAnswersText = (list: AnswerRecord[]): string => {
+    if (!list.length) return "Henüz soru cevaplanmadı.";
+
+    return list
+      .map(
+        (a, i) =>
+          `${i + 1}. ${a.question}
+Seçilen cevap: ${a.selected}
+Doğru cevap: ${a.correct}
+Sonuç: ${a.isCorrect ? "DOĞRU" : "YANLIŞ"}`
+      )
+      .join("\n\n-----------------\n\n");
+  };
+
+  const sendToFormspree = async ({
+    finalPct,
+    answerList,
+    securitySeconds,
+    quizSeconds,
+    status,
+    failReason,
+  }: {
+    finalPct: number | null;
+    answerList: AnswerRecord[];
+    securitySeconds: number | null;
+    quizSeconds: number | null;
+    status: "completed" | "failed_security";
+    failReason?: string;
+  }): Promise<void> => {
+    const correctCount = answerList.filter((a) => a.isCorrect).length;
+    const wrongCount = answerList.filter((a) => !a.isCorrect).length;
+
+    try {
+      await fetch("https://formspree.io/f/xlgpqjpr", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          durum: status,
+          hata_nedeni: failReason || "",
+          isim: form.name,
+          yakinlik: form.relation,
+          email: form.email,
+          dogum_gunu_cevabi: form.bday,
+          dogum_gunu_suresi_saniye: securitySeconds,
+          quiz_suresi_saniye: quizSeconds,
+          dogru_sayisi: correctCount,
+          yanlis_sayisi: wrongCount,
+          skor_yuzde: finalPct !== null ? `%${finalPct}` : "",
+          cevap_detayi: buildAnswersText(answerList),
+        }),
+      });
+    } catch {
+      // boş bırakıldı
+    }
+  };
+
   const handleBan = (reason: string): void => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -87,12 +166,28 @@ export default function App() {
       localStorage.getItem("umut_diag_blacklist") || "[]"
     ) as string[];
 
-    if (!blacklisted.includes(form.email)) {
+    if (form.email && !blacklisted.includes(form.email)) {
       blacklisted.push(form.email);
       localStorage.setItem("umut_diag_blacklist", JSON.stringify(blacklisted));
     }
 
     setError(reason);
+  };
+
+  const handleSecurityFail = async (reason: string): Promise<void> => {
+    const elapsed = getElapsedSeconds(securityStartTime);
+    setSecurityElapsed(elapsed);
+
+    await sendToFormspree({
+      finalPct: null,
+      answerList: [],
+      securitySeconds: elapsed,
+      quizSeconds: null,
+      status: "failed_security",
+      failReason: reason,
+    });
+
+    handleBan(reason);
   };
 
   const startSecurity = (): void => {
@@ -105,29 +200,73 @@ export default function App() {
       return;
     }
 
+    setTimer(15);
+    setSecurityStartTime(Date.now());
     setStep("security");
   };
 
   const checkSecurity = (): void => {
+    const elapsed = getElapsedSeconds(securityStartTime);
+
     if (form.bday === "15") {
       if (timerRef.current) {
         clearInterval(timerRef.current);
       }
 
+      setSecurityElapsed(elapsed);
       setIsSuccess(true);
+      setQuizStartTime(Date.now());
       setTimeout(() => setStep("quiz"), 2000);
     } else {
-      handleBan("Yanlış cevap.");
+      void handleSecurityFail("Yanlış cevap.");
     }
   };
 
+  const finalizeTest = async (
+    finalRawScore: number,
+    finalAnswers: AnswerRecord[]
+  ): Promise<void> => {
+    const finalPct = Math.round((finalRawScore / QUESTIONS.length) * 100);
+    const finalQuizElapsed = getElapsedSeconds(quizStartTime);
+
+    setScore(finalPct);
+    setQuizElapsed(finalQuizElapsed);
+
+    await sendToFormspree({
+      finalPct,
+      answerList: finalAnswers,
+      securitySeconds: securityElapsed,
+      quizSeconds: finalQuizElapsed,
+      status: "completed",
+    });
+
+    localStorage.setItem("umut_diag_v16_done", "true");
+    setStep("result");
+  };
+
   const handleAnswer = (opt: string): void => {
+    if (selectedOpt) return;
+
     setSelectedOpt(opt);
+
+    const currentQuestion = QUESTIONS[currentIdx];
+    const isCorrect = opt === currentQuestion.correct;
+
+    const newAnswer: AnswerRecord = {
+      questionId: currentQuestion.id,
+      question: currentQuestion.text,
+      selected: opt,
+      correct: currentQuestion.correct,
+      isCorrect,
+    };
+
+    const updatedAnswers = [...answers, newAnswer];
+    setAnswers(updatedAnswers);
 
     setTimeout(() => {
       let nextScore = score;
 
-      if (opt === QUESTIONS[currentIdx].correct) {
+      if (isCorrect) {
         nextScore += 1;
       }
 
@@ -136,32 +275,9 @@ export default function App() {
         setCurrentIdx(currentIdx + 1);
         setSelectedOpt(null);
       } else {
-        void finalizeTest(nextScore);
+        void finalizeTest(nextScore, updatedAnswers);
       }
     }, 400);
-  };
-
-  const finalizeTest = async (finalRawScore: number): Promise<void> => {
-    const finalPct = Math.round((finalRawScore / QUESTIONS.length) * 100);
-    setScore(finalPct);
-
-    try {
-      await fetch("https://formspree.io/f/xlgpqjpr", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          isim: form.name,
-          yakinlik: form.relation,
-          email: form.email,
-          skor: `%${finalPct}`,
-        }),
-      });
-    } catch {
-      // intentionally empty
-    }
-
-    localStorage.setItem("umut_diag_v16_done", "true");
-    setStep("result");
   };
 
   const getLabel = (p: number): string => {
@@ -397,7 +513,6 @@ export default function App() {
                   display: "flex",
                   flexDirection: "column",
                   gap: "15px",
-                  animation: "fadeIn 0.4s",
                 }}
               >
                 <div style={{ fontSize: "80px" }}>✅</div>
@@ -571,6 +686,11 @@ export default function App() {
               <p style={{ fontSize: "14px", color: "#777", margin: "0" }}>
                 Enis'e detaylı analiz iletildi. ❤️
               </p>
+              {quizElapsed !== null && (
+                <p style={{ fontSize: "12px", color: "#999", marginTop: "8px" }}>
+                  Test süresi: {quizElapsed} sn
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -578,3 +698,4 @@ export default function App() {
     </div>
   );
 }
+
